@@ -11,6 +11,8 @@
  * the per-IP-key and per-email caps that actually bound signup volume.
  */
 
+import { isFetchRedirectError } from "./email";
+
 const SITEVERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 
 export interface TurnstileResult {
@@ -44,8 +46,11 @@ export async function verifyTurnstileToken(
 
   let res: Response;
   try {
-    res = await fetch(SITEVERIFY_URL, { method: "POST", body });
-  } catch {
+    res = await fetch(SITEVERIFY_URL, { method: "POST", body, redirect: "error" });
+  } catch (err) {
+    // A redirect must not resend the secret form body to Location. Same
+    // TypeError the Resend call rethrows, so the fetch handler returns 502.
+    if (isFetchRedirectError(err)) throw err;
     // Network failure talking to Cloudflare's own API — fail closed.
     return { success: false, errorCodes: ["siteverify-network-error"] };
   }

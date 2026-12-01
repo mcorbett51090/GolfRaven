@@ -206,3 +206,37 @@ describe("scheduled handler logs a redirect and leaves other errors alone", () =
     expect(errorSpy).toHaveBeenCalledWith("retention cron failed", "D1 down");
   });
 });
+
+describe("Turnstile siteverify refuses redirects", () => {
+  it("sends redirect: error and a redirect is the same JSON 502", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      expect(init?.redirect).toBe("error");
+      throw REDIRECT_TYPE_ERROR;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { ctx } = waitUntilCtx();
+    const body = JSON.stringify({
+      email: "Player@Example.com",
+      ageConfirmed: true,
+      consentVersion: "2026-09-23",
+      turnstileToken: "good-token",
+    });
+    const res = await worker.fetch(
+      new Request("https://golfraven.example/api/signup", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Content-Length": String(new TextEncoder().encode(body).byteLength),
+          "CF-Connecting-IP": "203.0.113.41",
+        },
+        body,
+      }),
+      makeTestEnv(),
+      ctx,
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ status: "error", error: "upstream redirect" });
+  });
+});
