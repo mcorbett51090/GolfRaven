@@ -58,7 +58,7 @@ import {
   rotateUnsubscribeTokenHashForPepperRotation,
   type SignupRow,
 } from "./db";
-import { sendConfirmationEmail } from "./email";
+import { isFetchRedirectError, sendConfirmationEmail } from "./email";
 import {
   confirmInvalidPage,
   confirmPromptPage,
@@ -610,10 +610,7 @@ export async function handleSignup(
       source,
       existing,
     }).catch((err) => {
-      console.error(
-        "signup side effects failed",
-        err instanceof Error ? err.message : String(err),
-      );
+      reportBackgroundFailure(err, "signup side effects failed");
     }),
   );
 
@@ -832,6 +829,18 @@ export async function runRetentionCron(
   return { deletedUnconfirmed, deletedUnsubscribed };
 }
 
+/**
+ * Background and cron work has no response to return. A redirect refusal is
+ * logged on its own; every other error keeps its existing log line.
+ */
+function reportBackgroundFailure(err: unknown, label: string): void {
+  if (isFetchRedirectError(err)) {
+    console.error("upstream redirect refused");
+    return;
+  }
+  console.error(label, err instanceof Error ? err.message : String(err));
+}
+
 export default {
   async fetch(
     request: Request,
@@ -868,6 +877,12 @@ export default {
     } catch (err) {
       // F3: `return await` above ensures a rejected handler promise is
       // actually caught here instead of escaping as an uncaught exception.
+      // A credentialed fetch with redirect: "error" rejects with a TypeError
+      // instead of following the redirect. That is an upstream failure.
+      if (isFetchRedirectError(err)) {
+        console.error("upstream redirect refused");
+        return jsonResponse(502, { status: "error", error: "upstream redirect" });
+      }
       console.error("unhandled error", err);
       return jsonResponse(500, { status: "error", error: "internal error" });
     }
@@ -881,10 +896,7 @@ export default {
           console.log("retention cron completed", result);
         })
         .catch((err) => {
-          console.error(
-            "retention cron failed",
-            err instanceof Error ? err.message : String(err),
-          );
+          reportBackgroundFailure(err, "retention cron failed");
         }),
     );
   },

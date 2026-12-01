@@ -17,6 +17,20 @@ import type { Env } from "./config";
 
 const RESEND_API_URL = "https://api.resend.com/emails";
 
+/**
+ * workerd rejects `fetch` with `redirect: "error"` using this TypeError when
+ * the status is 301, 302, 303, 307, or 308, and does not contact Location.
+ * Network failures are a different TypeError and must not take this path.
+ */
+const FETCH_REDIRECT_ERROR_MESSAGE =
+  'Received a redirect response with redirect mode set to "error".';
+
+export function isFetchRedirectError(err: unknown): boolean {
+  return (
+    err instanceof TypeError && err.message === FETCH_REDIRECT_ERROR_MESSAGE
+  );
+}
+
 export interface EmailMessage {
   from: string;
   to: string[];
@@ -58,8 +72,14 @@ async function sendViaResend(env: Env, msg: EmailMessage): Promise<SendResult> {
         "Content-Type": "application/json",
       },
       body: JSON.stringify(resendBody(msg)),
+      // Fail closed: a redirect must not carry the bearer token to Location.
+      redirect: "error",
     });
-  } catch {
+  } catch (err) {
+    // The redirect TypeError is not a transport failure. Rethrow it so the
+    // request handler can return 502 and background/cron paths can log it.
+    // Anything else stays the existing send-failure result.
+    if (isFetchRedirectError(err)) throw err;
     return { ok: false, error: "network-error-calling-resend", status: "network-error" };
   }
 
